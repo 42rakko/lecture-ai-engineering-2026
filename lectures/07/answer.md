@@ -85,52 +85,106 @@ HTTP/2 401
 - どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
 - やったこと：
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
+  | 記録すること | 書く内容 |
+  |---|---|
+  | 動作 | ログで確かめたこと（使った時刻は表示されない、Using model: us.amazon.nova-lite-v1:0、"inputTokens": 11, "outputTokens": 308, "totalTokens": 319、Duration: 4471.89 ms	Billed Duration: 4810 ms	Memory Size: 128 MB	Max Memory Used: 90 MB	Init Duration: 337.60 ms） |
+  | 公開範囲 | 画面の URL・APIには誰でもアクセスできる・サインアップを、指定したメールアドレスのユーザーのみ。ログインしないとchat画面は開けいないし、APIを利用できない |
+  | 構成 | CDN->cloudfront, ストレージ->S3, 認証基盤->cognito, APIの入口->api_gateway, アプリの処理->lambda, LLM API->bedrock |
+  | 月額試算 | 下の手順で計算した、推論の月額と、その前提 |
+    1. 1 か月の質問数を仮定します（例：利用者 100 人 × 1 日 10 回 × 30 日 = 30,000 回）
+    2. 1 回あたりの入力・出力のトークン数(入力10,出力300とする)
+    3. Bedrock Nova Lite	入力 100 万トークンあたり約 $0.06、出力 100 万トークンあたり約 $0.24	     
+    4. 30000 x (0.06 / 1000000 * 10 + 0.24 / 1000000 * 300) = $2.178
 - AI ツールを使った箇所と、自分で確かめた範囲：
+  料金表全般をAIツールで確かめたあと、全体的に自分で確かめた
 - 気づき・疑問：
+  簡単な質問をためしたので、トークン数が過小な気がする。10倍程度になったとしても月$20程度
+  ただし上限がないので、使用量に何かしらの制限をつけないといざとなると破産しますね。
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由：terraform.tfvarsのmodelの部分を "us.amazon.nova-lite-v1:0" -> "us.amazon.nova-2-lite-v1:0に変更、簡単にモデルが変更できるかの実証のため
+- plan の差分（最後の行と、変わるリソース）：  ~ model_id                   = "us.amazon.nova-lite-v1:0" -> "us.amazon.nova-2-lite-v1:0"
+- 変更の前後の結果（同じ質問での違い）：v2にしたときの回答がわかりやすくなっている印象があり、絵文字を使って親しみ深い感じがあった。
+- 戻し方と、戻した結果：ファイルの該当部分を戻してplanファイルを再作成して、applyした。そもそも、変更したときのplanファイルを別ファイルにしておけば、戻すときにplanファイルを再作成する必要なし。
+  Plan: 0 to add, 1 to change, 0 to destroy.
 
 ### 発展1 の記録
 
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
 
-- 接続先と、使ったモデル：
-- API の仕様（認証・リクエストとレスポンスの形）：
-- API キーの渡し方：
-- 観測した失敗と、その原因・修正の根拠：
-- 動作の結果（Lambda のログなど）：
+- 接続先と、使ったモデル：GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent","gemini-3.5-flash-lite"
+- API の仕様（認証・リクエストとレスポンスの形）： API キー認証, json
+- API キーの渡し方：HTTP ヘッダーに API キーを付けて渡す
+- 観測した失敗と、その原因・修正の根拠：元に戻したとき、index.py と lambda.tf は git restore で戻ったが、terraform.tfvars は Git の管理外なので model_id が gemini-3.5-flash-lite のまま残った。Bedrock に Gemini のモデル名を渡すことになり、500 になった（ログ：ValidationException: The provided model identifier is invalid）。
+- 動作の結果（Lambda のログなど）："usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 508, "totalTokenCount": 519, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 11}], "serviceTier": "standard"}, "modelVersion": "gemini-3.5-flash-lite", "responseId": "3hwVa-bqM9f7ytMP6tvzqAo"
+    Duration: 4956.93 ms	Billed Duration: 5225 ms	Memory Size: 128 MB	Max Memory Used: 91 MB	Init Duration: 267.94 ms
 - 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+  Plan: 3 to add, 3 to change, 3 to destroy.
+  Using model: us.amazon.nova-lite-v1:0
 
 ### 発展2 の記録
 
 <!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
 
 - 2-1 判断の基準（Green を出す前に決めたもの）：
-- 2-1 Green の変更：
+    1. 壊れていない：Green のログに Error の行が 0 件
+    2. 遅くなっていない：Green の Duration が Blue 以下
+    3. 回答がまともである：意味の通らない文や空の回答がない
+    4. メモリが足りる：Max Memory Used が 128MB 未満
+- 2-1 Green の変更：モデルを"us.amazon.nova-micro-v1:0" に変えた 
 - 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
+  - エイリアス化：Plan: 3 to add, 3 to change, 2 to destroy.
+  - カナリア：Plan: 0 to add, 2 to change, 0 to destroy.
+  - 切り替え：Plan: 0 to add, 1 to change, 0 to destroy.
+  - 切り戻し：Plan: 0 to add, 1 to change, 0 to destroy.
 - 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
-- 2-1 切り替えたか、切り戻したか、その理由：
-- 2-1 切り戻しにかかった時間：
+  - 回数：30 回 × 3 回 = 90 回で、v1 = 83 回、v2 = 7 回（約 7.8%。各回の v2 は 2・2・3 回）
+  - モデル：v1 は us.amazon.nova-lite-v1:0、v2 は us.amazon.nova-micro-v1:0
+  - エラー：v1 は 0 / 83、v2 は 0 / 7
+  - 応答時間（コールドスタートを除く中央値）：v1 は 534ms（n=81、385〜1703ms）、v2 は 473ms（n=5、306〜644ms）
+  - コールドスタート：v1 は 2406・2682ms、v2 は 2398・2477ms でほぼ同じ
+  - 回答：どちらもあいさつと質問の促し。v2 のほうが短い（outputTokens の平均 v1 71、v2 37）
+- 2-1 切り替えたか、切り戻したか、その理由：切り替えた。先に決めた 4 つの基準（エラー 0 件、Duration が Blue 以下、回答がまとも、Green 3 件以上）をすべて満たしたため。ただし、Green の件数は 5 件と少なく、速さの差（約 60ms）は誤差の範囲かもしれない
+- 2-1 切り戻しにかかった時間：real	0m11.115s user	0m7.619s sys	0m0.707s
 - 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
-- 2-2 使った AI と、指示（貼り付け）：
-- 2-2 ① デプロイの報告と、自分の判断：
-- 2-2 ② カナリアの状況の報告と、自分の判断：
-- 2-2 ③ 切り替えの報告と、自分の判断：
+    terraformを通さずに切りもどしたときreal	0m1.662s user	0m0.944s sys	0m0.100s でファイルの書き直しも不要なので速いのは分かったが、現状とファイルの内容を合わせるためにterraformを通したほうが良さそう
+- 2-2 使った AI と、指示（貼り付け）：opus5.5 medium
+    ```text
+    simplechat の Lambda を、エイリアス live の重み付けで Blue/Green に切り替える作業を手伝ってください。
+    作業するディレクトリは simplechat/terraform です。手順は lectures/07/problem.md の「2-1」と同じです。
+
+    Green の変更：<例：index.py の maxTokens を 16 にする（わざと小さくして、回答が途中で切れる Green にする）>
+    判断の基準：<例：エラーが 0 件、応答時間が Blue の 2 倍を超えない、回答が途中で切れない（ログの stopReason が max_tokens でない）>
+
+    次のルールを必ず守ってください。
+    - 次の 3 か所では作業を止めて報告し、私が「承認」と書くまで先に進まない
+      1. Green を出す terraform apply の前（plan の結果を報告する）
+      2. カナリアの確認のあと（バージョンごとの回数・エラー・応答時間を表にし、切り替えか切り戻しかを、理由とともに提案する）
+      3. 切り替え（または切り戻し）の terraform apply の前
+    - terraform apply には、私が承認した plan のファイルだけを渡す。-auto-approve は使わない
+    - terraform destroy、terraform state のコマンド、force-unlock、AWS の設定の変更はしない
+    - 変更してよいファイルは terraform.tfvars と、Green の変更に必要なファイルだけ
+    - アカウント ID・メールアドレス・トークンを報告に書かない
+    - 分からないこと、想定と違うことがあれば、推測で進めずに止めて質問する
+    ```
+- 2-2 ① デプロイの報告と、自分の判断：承認 ①：Green を出す apply の前（plan の報告）、承認
+- 2-2 ② カナリアの状況の報告と、自分の判断：承認 ②：カナリアの確認の結果、承認
+- 2-2 ③ 切り替えの報告と、自分の判断：承認 ③：切り戻しの apply の前（plan の報告）、承認
 - 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+    作業を止めて承認を得ること自体は行っていたが、タイミングがずれていた。
+      デプロイの報告　→　Green を出す apply の前
+      切り替えの報告　→　切り戻しの apply の前
+
 
 ## 片付け
 
 <!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
      期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
 
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
+- 片付けの状況：後で行う（予定の時期：2026-12-10）
 - `terraform destroy` の最後の行：
 - state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
 
